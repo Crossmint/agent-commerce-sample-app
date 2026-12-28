@@ -1,7 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { CrossmintPaymentMethodManagement } from "@crossmint/client-sdk-react-ui";
+import {
+  CrossmintPaymentMethodManagement,
+  type CrossmintPaymentMethodManagementRef,
+} from "@crossmint/client-sdk-react-ui";
 import type { PaymentMethod, RegistrationRail } from "@agent-commerce/core";
 import { AlertCircle, Check } from "lucide-react";
 import { errorMessage } from "../api/client.js";
@@ -59,9 +62,14 @@ export function SaveCard({
   className,
 }: SaveCardProps) {
   const { api, jwt, crossmint } = useAgentCommerce();
+  const managementRef = React.useRef<CrossmintPaymentMethodManagementRef>(null);
   const [phase, setPhase] = React.useState<"idle" | "registering" | "done" | "error">("idle");
   const [error, setError] = React.useState<unknown>(undefined);
   const [result, setResult] = React.useState<SaveCardResult | undefined>(undefined);
+  const [ready, setReady] = React.useState(false);
+  const [complete, setComplete] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState<string | undefined>(undefined);
   const [themeAppearance, setThemeAppearance] = React.useState<PaymentMethodAppearance | undefined>(
     undefined,
   );
@@ -69,6 +77,20 @@ export function SaveCard({
   React.useEffect(() => {
     if (!appearance) setThemeAppearance(paymentMethodAppearanceFromTheme());
   }, [appearance]);
+
+  const handleSubmit = React.useCallback(async () => {
+    if (!managementRef.current || submitting) return;
+    setSubmitting(true);
+    setSubmitError(undefined);
+    try {
+      const res = await managementRef.current.submit();
+      if (res.status === "invalid" || res.status === "failed" || res.status === "unavailable") {
+        setSubmitError(res.message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }, [submitting]);
 
   const handleSelected = React.useCallback(
     async (selected: SelectedPaymentMethod) => {
@@ -188,7 +210,12 @@ export function SaveCard({
           <Spinner /> Registering your card for agents…
         </div>
       ) : null}
-      <div className={cn(phase === "registering" && "pointer-events-none opacity-60")}>
+      <div
+        className={cn(
+          "flex flex-col gap-3",
+          phase === "registering" && "pointer-events-none opacity-60",
+        )}
+      >
         <CrossmintScope
           fallback={<Skeleton className="h-64" />}
           failedFallback={
@@ -199,13 +226,29 @@ export function SaveCard({
           }
         >
           <CrossmintPaymentMethodManagement
+            ref={managementRef}
             jwt={jwt}
             allowedModes={["new"]}
             allowedPaymentMethodTypes={["card"]}
             appearance={appearance ?? themeAppearance}
+            onReady={() => setReady(true)}
+            onChange={(event) => {
+              setComplete(event.complete);
+              if (submitError) setSubmitError(undefined);
+            }}
             onPaymentMethodSelected={handleSelected}
           />
         </CrossmintScope>
+        {submitError ? <Problem title="Could not save card" message={submitError} /> : null}
+        <Button
+          type="button"
+          size="xl"
+          className="w-full"
+          disabled={!ready || !complete || submitting || phase === "registering"}
+          onClick={handleSubmit}
+        >
+          {submitting ? "Saving…" : "Save"}
+        </Button>
       </div>
     </div>
   );
